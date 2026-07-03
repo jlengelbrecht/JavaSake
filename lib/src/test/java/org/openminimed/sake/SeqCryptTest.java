@@ -129,4 +129,31 @@ class SeqCryptTest {
         SeqCrypt sc = new SeqCrypt(KEY, NONCE, SeqCrypt.MAX_SEQ);
         assertThrows(IllegalStateException.class, () -> sc.encrypt(PLAIN_2));
     }
+
+    /**
+     * A single MAC failure must not desync the receiver. Because each direction uses a fixed
+     * sequence parity (the parity bit is not carried on the wire; the receiver rebuilds the full
+     * sequence from its own {@code rxSeq}), {@code rxSeq} must be left untouched on failure so the
+     * next genuine packet still authenticates. Advancing it by 1 on failure would flip the parity
+     * and break every subsequent packet.
+     */
+    @Test
+    void macFailureDoesNotDesyncSubsequentDecrypt() throws Exception {
+        SeqCrypt tx = new SeqCrypt(KEY, NONCE, 0L);
+        SeqCrypt rx = new SeqCrypt(KEY, NONCE, 0L);
+
+        // seq 0: clean round trip advances rxSeq to 2.
+        assertArrayEquals(PLAIN_0, rx.decrypt(tx.encrypt(PLAIN_0)));
+        assertEquals(2L, rx.getRxSeq());
+
+        // seq 2: arrives corrupted -> rejected, and rxSeq must be left unchanged.
+        byte[] corrupt = tx.encrypt(PLAIN_1); // tx: 2 -> 4
+        corrupt[0] ^= (byte) 0x01;
+        assertThrows(MacFailureException.class, () -> rx.decrypt(corrupt));
+        assertEquals(2L, rx.getRxSeq(), "rxSeq must be unchanged after a MAC failure");
+
+        // seq 4: the next genuine packet must still authenticate and decrypt.
+        assertArrayEquals(PLAIN_2, rx.decrypt(tx.encrypt(PLAIN_2))); // tx: 4 -> 6
+        assertEquals(6L, rx.getRxSeq());
+    }
 }

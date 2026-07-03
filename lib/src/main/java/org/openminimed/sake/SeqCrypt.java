@@ -117,12 +117,19 @@ public final class SeqCrypt {
         byte[] iv = buildIv(seq);
         byte[] plaintext = AesCtr.crypt(key, iv, ciphertext);
 
-        boolean macOk = (tagPrefix[0] == message[ciphertextLen + 1])
+        boolean macOk =
+                (tagPrefix[0] == message[ciphertextLen + 1])
                         && (tagPrefix[1] == message[ciphertextLen + 2]);
 
-        rxSeq = macOk ? seq + 2 : rxSeq + 1;
-
-        if (!macOk) {
+        // Advance rxSeq only on success. Each direction uses a fixed sequence parity and the
+        // parity bit is not carried on the wire (the receiver rebuilds seq from its own rxSeq),
+        // so leaving rxSeq untouched on a MAC failure preserves that parity and lets the reorder
+        // window re-sync on the next packet. Nudging it on failure (e.g. rxSeq + 1) flips the
+        // parity, desyncs every subsequent packet, and eventually exceeds MAX_RX_DELTA -- wedging
+        // the session.
+        if (macOk) {
+            rxSeq = seq + 2;
+        } else {
             throw new MacFailureException(
                     "MAC verification failed at seq=" + seq + " message=" + bytesToHex(message));
         }
